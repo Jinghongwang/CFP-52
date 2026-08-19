@@ -18,17 +18,8 @@ the manuscript modules:
 
 The CFP-52 dataset contains 52 product categories with genuine and counterfeit
 instances captured under realistic view, illumination, distance, and background
-variation. The release archive is currently shared here:
-
-- Baidu Netdisk: https://pan.baidu.com/s/1a3fEraSThGjNSW_2Hd1AUw
-- Extraction code: `d3p5`
-- Archive name: `jmdataset.zip`
-
-Download the archive, place it under `data/raw/jmdataset.zip`, and run:
-
-```bash
-python tools/prepare_cfp52.py --zip data/raw/jmdataset.zip --out data/CFP-52
-```
+variation. Dataset files and split manifests are released through this GitHub
+repository and its release page.
 
 The expected split files are:
 

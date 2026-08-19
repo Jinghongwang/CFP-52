@@ -7,15 +7,10 @@ that often share brand layout, product shape, and package semantics.
 
 ## Access
 
-- Archive: `jmdataset.zip`
-- Baidu Netdisk: https://pan.baidu.com/s/1a3fEraSThGjNSW_2Hd1AUw
-- Extraction code: `d3p5`
+Dataset files, item-disjoint split manifests, and metadata are released through
+the GitHub repository and its release page:
 
-After downloading:
-
-```bash
-python tools/prepare_cfp52.py --zip data/raw/jmdataset.zip --out data/CFP-52
-```
+https://github.com/Jinghongwang/CFP-52
 
 ## Recommended Structure
 
