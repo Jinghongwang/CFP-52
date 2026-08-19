@@ -1,0 +1,13 @@
+﻿method,GFLOPs,top1_accuracy_percent,family,status
+ResNet-50,4.1,88.35,cnn,verified
+NTS-Net,6.2,90.1,cnn,verified
+PMG,6.8,91.2,cnn,verified
+TransFG,16.9,91.85,transformer,verified
+Swin-B,15.4,92.2,transformer,verified
+ConvNeXt V2-B,15.4,92.65,cnn,verified
+InternImage-B,16.0,92.92,cnn,verified
+VMamba-S,8.7,92.84,ssm,verified
+RepViT-M2.3,2.3,91.66,cnn,verified
+MambaVision-T,4.5,93.1,ssm,verified
+MambaOut-S,8.0,93.02,cnn,verified
+CAVS-Net,6.1,94.37,ours,verified

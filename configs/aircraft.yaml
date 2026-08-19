@@ -1,0 +1,35 @@
+seed: 42
+
+data:
+  root: data/FGVC-Aircraft
+  train_csv: data/FGVC-Aircraft/splits/train.csv
+  val_csv: data/FGVC-Aircraft/splits/val.csv
+  test_csv: data/FGVC-Aircraft/splits/test.csv
+  image_size: 448
+
+model:
+  name: CAVS-Net
+  backbone: resnet50
+  pretrained: true
+  num_classes: 102
+  fusion_ch: 128
+  dropout: 0.10
+
+loss:
+  lambda_con: 0.10
+  lambda_agr: 0.20
+  lambda_div: 0.05
+  temperature: 0.10
+  agreement_temperature: 2.0
+
+train:
+  epochs: 120
+  warmup_epochs: 5
+  batch_size: 32
+  workers: 4
+  lr: 0.0003
+  min_lr: 0.000001
+  weight_decay: 0.05
+  grad_clip: 5.0
+  amp: true
+  output_dir: checkpoints/aircraft

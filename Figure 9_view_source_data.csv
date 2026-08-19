@@ -1,0 +1,5 @@
+﻿method,Frontal,Oblique,Close-up,Cluttered,status
+ResNet-50,89.21,84.73,82.9,80.66,verified
+Swin-B,93.08,89.72,88.2,86.31,verified
+MambaVision-T,93.64,91.22,89.73,87.95,verified
+CAVS-Net,95.02,93.88,93.35,91.76,verified

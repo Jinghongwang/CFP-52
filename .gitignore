@@ -1,0 +1,36 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Datasets and checkpoints are intentionally kept out of git.
+data/
+checkpoints/
+runs/
+outputs/
+*.pth
+*.pt
+*.ckpt
+*.onnx
+
+# LaTeX build products.
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.synctex.gz
+tmp/
+main.pdf
+submission_v2.pdf
+my paper.txt
+
+# Local editor files.
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
