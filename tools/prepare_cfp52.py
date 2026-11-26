@@ -1,9 +1,10 @@
-"""Prepare CFP-52 from the released archive.
+"""Prepare CFP-52 from the released archive (jmdataset.zip).
 
-Place the CFP-52 release archive under ``data/raw`` or pass its path explicitly.
-The script extracts files into ``data/CFP-52`` and keeps the original archive
-out of git. It does not create labels by guessing folder names; split manifests
-remain the authoritative source.
+Download ``jmdataset.zip`` from the dataset link listed in ``README.md``,
+place it under ``data/raw/jmdataset.zip`` (or pass ``--zip`` explicitly), and
+run this script to verify its SHA-256 checksum and extract it safely into
+``data/CFP-52``. Labels are read strictly from the authoritative split
+manifests rather than inferred from folder names.
 """
 
 from __future__ import annotations
@@ -45,8 +46,8 @@ def main() -> None:
     zip_path = Path(args.zip)
     if not zip_path.exists():
         raise FileNotFoundError(
-            "Archive not found. Download the CFP-52 release from the GitHub release page "
-            "and place it under data/raw, or pass --zip explicitly."
+            "Archive not found. Download jmdataset.zip using the link in README.md "
+            "and place it under data/raw/jmdataset.zip, or pass --zip explicitly."
         )
     out_dir = Path(args.out)
     safe_extract(zip_path, out_dir)

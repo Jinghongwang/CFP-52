@@ -17,7 +17,7 @@ outputs/
 *.ckpt
 *.onnx
 
-# LaTeX build products.
+# Local document build files.
 *.aux
 *.bbl
 *.blg
@@ -25,22 +25,15 @@ outputs/
 *.out
 *.synctex.gz
 tmp/
-main.pdf
-submission_v2.pdf
-my paper.txt
-
-# Manuscript files are kept locally and are not part of the code repository.
-main.tex
-submission.pdf
-references.bib
-sample.bib
-wlscirep.cls
-naturemag-doi.bst
-jabbrv*.sty
-jabbrv*.ldf
+*.pdf
+*.tex
+*.bib
+*.cls
+*.bst
+*.sty
+*.ldf
 plot_figures.py
 Figure*.jpg
-Figure*.pdf
 Figure*.svg
 Figure*.csv
 

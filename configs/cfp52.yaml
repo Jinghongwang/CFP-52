@@ -5,7 +5,9 @@ data:
   train_csv: data/CFP-52/splits/train.csv
   val_csv: data/CFP-52/splits/val.csv
   test_csv: data/CFP-52/splits/test.csv
+  resize_size: 512
   image_size: 448
+  randaugment: true
 
 model:
   name: CAVS-Net
@@ -14,13 +16,17 @@ model:
   num_classes: 2
   fusion_ch: 128
   dropout: 0.10
+  mspm_kernels: [7, 7, 5, 3]
+  vsdm_dilations: [6, 12, 18]
 
 loss:
+  class_balanced: true
   lambda_con: 0.10
   lambda_agr: 0.20
   lambda_div: 0.05
   temperature: 0.10
   agreement_temperature: 2.0
+  category_aware_supcon: false
 
 train:
   epochs: 120
@@ -31,5 +37,7 @@ train:
   min_lr: 0.000001
   weight_decay: 0.05
   grad_clip: 5.0
+  mixup_alpha: 0.2
+  mixup_prob: 0.5
   amp: true
   output_dir: checkpoints/cfp52

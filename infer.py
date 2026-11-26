@@ -32,17 +32,41 @@ def main() -> None:
         pretrained=False,
         fusion_ch=config["model"]["fusion_ch"],
         dropout=config["model"]["dropout"],
+        mspm_kernels=tuple(config["model"].get("mspm_kernels", (7, 7, 5, 3))),
+        vsdm_dilations=tuple(config["model"].get("vsdm_dilations", (6, 12, 18))),
     )
     checkpoint = torch.load(args.checkpoint, map_location="cpu")
     model.load_state_dict(checkpoint["model"], strict=True)
     model.to(device).eval()
-    transform = build_transform(config["data"]["image_size"], train=False)
+    transform = build_transform(
+        config["data"]["image_size"],
+        train=False,
+        resize_size=config["data"].get("resize_size", 512),
+    )
     with Image.open(Path(args.image)) as img:
         image = transform(img.convert("RGB")).unsqueeze(0).to(device)
     with torch.no_grad():
-        logits = model(image)
-        prob = torch.softmax(logits, dim=1)[0, 1].item()
-    print({"counterfeit_probability": prob, "prediction": "counterfeit" if prob >= 0.5 else "genuine"})
+        out = model(image, return_dict=True)
+        probs = torch.softmax(out.logits, dim=1)[0]
+        alpha = out.alpha[0].cpu().tolist()
+    if config["model"]["num_classes"] == 2:
+        prob = float(probs[1].item())
+        print(
+            {
+                "counterfeit_probability": prob,
+                "prediction": "counterfeit" if prob >= 0.5 else "genuine",
+                "branch_weights": [round(a, 4) for a in alpha],
+            }
+        )
+    else:
+        pred_cls = int(probs.argmax().item())
+        print(
+            {
+                "predicted_class": pred_cls,
+                "confidence": float(probs[pred_cls].item()),
+                "branch_weights": [round(a, 4) for a in alpha],
+            }
+        )
 
 
 if __name__ == "__main__":

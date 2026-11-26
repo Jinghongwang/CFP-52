@@ -7,7 +7,7 @@ By using the dataset, users agree to:
 
 - use the data only for lawful research or educational purposes;
 - preserve the provided item-disjoint split manifests in comparative reporting;
-- cite the associated paper or repository when using CFP-52;
+- cite this repository and DOI when using CFP-52;
 - avoid redistributing modified copies that remove provenance, split, or licence
   information;
 - avoid using the data to design, manufacture, market, or improve counterfeit

@@ -1,17 +1,22 @@
 """CAVS-Net for fine-grained counterfeit product recognition.
 
-The implementation follows the manuscript modules:
+Core architectural components:
 
-* CCIM aligns shallow forensic detail with deeper product context.
-* MSPM preserves complementary receptive fields with parallel channel splits.
-* VSDM converts fused hierarchy features into three view-scale hypotheses.
-* The prediction head aggregates hypotheses with sample-adaptive reliability.
+* CCIM aligns shallow forensic detail with deeper product context via spatial
+  token attention (STAM), reciprocal cross-level gating, and competitive
+  softmax channel arbitration (CAM).
+* MSPM preserves complementary receptive fields via Res2Net-inspired parallel
+  channel splits with (7, 7, 5, 3) kernels and coordinate-style bidirectional
+  axial recalibration (BRAM).
+* VSDM converts the fused hierarchy into global and ASPP-style dilated scale
+  hypotheses modulated by parameter-free SimAM spatial energy attention.
+* The weight-adaptive prediction head performs sample-dependent logit fusion.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List, Sequence, Tuple
+from typing import List, Sequence, Tuple
 
 import torch
 from torch import Tensor, nn
@@ -55,59 +60,54 @@ class ConvBNAct(nn.Sequential):
 
 
 class SpatialTokenAttention(nn.Module):
-    """Lightweight spatial token recalibration used inside CCIM.
+    """Spatial token attention (STAM) used inside CCIM (Eqs. 3--4).
 
-    The module avoids quadratic token attention at high spatial resolution. A
-    depthwise token mixer captures local manufacturing traces, while pooled
-    channel descriptors provide the spatial gate used by CCIM.
+    Computes channel-wise average and maximum descriptors, predicts a 7x7
+    spatial gate, and applies a residual gated update so subtle evidence is
+    preserved even when the initial spatial gate is uncertain.
     """
 
-    def __init__(self, channels: int, reduction: int = 4) -> None:
+    def __init__(self, kernel_size: int = 7) -> None:
         super().__init__()
-        hidden = max(channels // reduction, 16)
-        self.token_mixer = nn.Sequential(
-            ConvBNAct(channels, channels, kernel_size=3, groups=channels),
-            ConvBNAct(channels, channels, kernel_size=1),
-        )
+        padding = kernel_size // 2
         self.spatial_gate = nn.Sequential(
-            nn.Conv2d(2, hidden, kernel_size=7, padding=3, bias=False),
-            nn.BatchNorm2d(hidden),
-            nn.GELU(),
-            nn.Conv2d(hidden, 1, kernel_size=1),
+            nn.Conv2d(2, 1, kernel_size=kernel_size, padding=padding, bias=False),
+            nn.BatchNorm2d(1),
             nn.Sigmoid(),
         )
 
     def forward(self, x: Tensor) -> Tensor:
-        mixed = self.token_mixer(x)
-        avg_map = mixed.mean(dim=1, keepdim=True)
-        max_map = mixed.amax(dim=1, keepdim=True)
+        avg_map = x.mean(dim=1, keepdim=True)
+        max_map = x.amax(dim=1, keepdim=True)
         gate = self.spatial_gate(torch.cat([avg_map, max_map], dim=1))
-        return mixed * gate + x
+        return x * gate + x
 
 
 class CCIM(nn.Module):
-    """Cross-Contextual Interaction Module.
+    """Cross-Contextual Interaction Module (Eqs. 3--9).
 
-    Low- and high-level features are first projected to a common channel width.
-    Reciprocal gates then let high-level product semantics select plausible
-    shallow detail and shallow spatial evidence preserve precise high-level
-    responses.
+    Low- and high-level features are projected to a shared channel width and
+    refined by STAM. Reciprocal 1x1 cross-context gates are then inferred from
+    the opposite level (Eqs. 5--6), concatenated and compressed via a 3x3
+    convolution (Eq. 7), and reweighted by competitive softmax channel
+    arbitration (Eqs. 8--9).
     """
 
     def __init__(self, low_ch: int, high_ch: int, out_ch: int) -> None:
         super().__init__()
         self.low_proj = ConvBNAct(low_ch, out_ch, kernel_size=1)
         self.high_proj = ConvBNAct(high_ch, out_ch, kernel_size=1)
-        self.low_stam = SpatialTokenAttention(out_ch)
-        self.high_stam = SpatialTokenAttention(out_ch)
+        self.low_stam = SpatialTokenAttention(kernel_size=7)
+        self.high_stam = SpatialTokenAttention(kernel_size=7)
+        # Reciprocal cross-context gates inferred from the opposite level (Eqs. 5--6)
         self.gate_low = nn.Sequential(
-            ConvBNAct(out_ch * 2, out_ch, kernel_size=3),
-            nn.Conv2d(out_ch, out_ch, kernel_size=1),
+            nn.Conv2d(out_ch, out_ch, kernel_size=1, bias=False),
+            nn.BatchNorm2d(out_ch),
             nn.Sigmoid(),
         )
         self.gate_high = nn.Sequential(
-            ConvBNAct(out_ch * 2, out_ch, kernel_size=3),
-            nn.Conv2d(out_ch, out_ch, kernel_size=1),
+            nn.Conv2d(out_ch, out_ch, kernel_size=1, bias=False),
+            nn.BatchNorm2d(out_ch),
             nn.Sigmoid(),
         )
         self.fuse = ConvBNAct(out_ch * 2, out_ch, kernel_size=3)
@@ -121,11 +121,11 @@ class CCIM(nn.Module):
 
     def forward(self, low: Tensor, high: Tensor) -> Tensor:
         high = F.interpolate(high, size=low.shape[-2:], mode="bilinear", align_corners=False)
-        low = self.low_stam(self.low_proj(low))
-        high = self.high_stam(self.high_proj(high))
-        pair = torch.cat([low, high], dim=1)
-        low_gated = low * self.gate_low(pair)
-        high_gated = high * self.gate_high(pair)
+        low_tilde = self.low_stam(self.low_proj(low))
+        high_tilde = self.high_stam(self.high_proj(high))
+        # Eq. (5): deep semantics gate shallow detail; Eq. (6): shallow structure gates deep map
+        low_gated = low_tilde * self.gate_low(high_tilde)
+        high_gated = high_tilde * self.gate_high(low_tilde)
         fused = self.fuse(torch.cat([low_gated, high_gated], dim=1))
         pooled = F.adaptive_avg_pool2d(fused, 1).flatten(1)
         weights = self.channel_mlp(pooled).view(pooled.size(0), 2, -1, 1, 1)
@@ -135,7 +135,7 @@ class CCIM(nn.Module):
 
 
 class BidirectionalAxialRecalibration(nn.Module):
-    """Coordinate-style recalibration for horizontal and vertical evidence."""
+    """Bidirectional axial recalibration module (BRAM, Eqs. 13--16)."""
 
     def __init__(self, channels: int, reduction: int = 8) -> None:
         super().__init__()
@@ -162,13 +162,12 @@ class BidirectionalAxialRecalibration(nn.Module):
 
 
 class MSPM(nn.Module):
-    """Multi-Scale Parallel-Split Module."""
+    """Multi-Scale Parallel-Split Module (Eqs. 10--16)."""
 
     def __init__(self, channels: int, kernels: Sequence[int] = (7, 7, 5, 3)) -> None:
         super().__init__()
         channels = _make_divisible(channels, len(kernels))
         split_ch = channels // len(kernels)
-        self.pre = ConvBNAct(channels, channels, kernel_size=1)
         self.branches = nn.ModuleList(
             ConvBNAct(split_ch, split_ch, kernel_size=k) for k in kernels
         )
@@ -176,15 +175,14 @@ class MSPM(nn.Module):
         self.bram = BidirectionalAxialRecalibration(channels)
 
     def forward(self, x: Tensor) -> Tensor:
-        y = self.pre(x)
-        parts = torch.chunk(y, len(self.branches), dim=1)
+        parts = torch.chunk(x, len(self.branches), dim=1)
         parts = [branch(part) for branch, part in zip(self.branches, parts)]
         y = self.fuse(torch.cat(parts, dim=1))
         return self.bram(y) + x
 
 
 class EnergyAttention(nn.Module):
-    """Hyperparameter-free spatial energy attention used in VSDM."""
+    """Parameter-free SimAM spatial energy modulation used in VSDM (Eqs. 20--21)."""
 
     def __init__(self, eps: float = 1e-6) -> None:
         super().__init__()
@@ -198,7 +196,7 @@ class EnergyAttention(nn.Module):
 
 
 class VSDM(nn.Module):
-    """View-Scale Discriminant Module."""
+    """View-Scale Discriminant Module and weight-adaptive head (Eqs. 17--24)."""
 
     def __init__(
         self,
@@ -211,48 +209,53 @@ class VSDM(nn.Module):
         global_ch = in_ch // 2
         scale_ch = in_ch - global_ch
         self.global_ch = global_ch
-        self.global_head = nn.Sequential(
-            nn.LayerNorm(global_ch),
-            nn.Dropout(dropout),
-            nn.Linear(global_ch, num_classes),
-        )
+        self.global_norm = nn.LayerNorm(global_ch)
+        self.global_drop = nn.Dropout(dropout)
+        self.global_fc = nn.Linear(global_ch, num_classes)
+
         self.dilated = nn.ModuleList(
             ConvBNAct(scale_ch, scale_ch, kernel_size=3, dilation=d) for d in dilations
         )
         self.scale_fuse = ConvBNAct(scale_ch * len(dilations), scale_ch, kernel_size=1)
         self.energy = EnergyAttention()
-        self.avg_head = nn.Sequential(
-            nn.LayerNorm(scale_ch),
-            nn.Dropout(dropout),
-            nn.Linear(scale_ch, num_classes),
-        )
-        self.max_head = nn.Sequential(
-            nn.LayerNorm(scale_ch),
-            nn.Dropout(dropout),
-            nn.Linear(scale_ch, num_classes),
-        )
-        self.reliability = nn.Sequential(
+
+        self.avg_norm = nn.LayerNorm(scale_ch)
+        self.avg_drop = nn.Dropout(dropout)
+        self.avg_fc = nn.Linear(scale_ch, num_classes)
+
+        self.max_norm = nn.LayerNorm(scale_ch)
+        self.max_drop = nn.Dropout(dropout)
+        self.max_fc = nn.Linear(scale_ch, num_classes)
+
+        self.adaptive_gate = nn.Sequential(
             nn.Linear(in_ch, max(in_ch // 4, 32)),
             nn.GELU(),
             nn.Linear(max(in_ch // 4, 32), 3),
         )
 
-    def forward(self, x: Tensor) -> Tuple[Tensor, List[Tensor], Tensor, Tensor]:
+    def forward(self, x: Tensor) -> Tuple[Tensor, List[Tensor], List[Tensor], Tensor, Tensor]:
         global_feat, scale_feat = torch.split(x, [self.global_ch, x.size(1) - self.global_ch], dim=1)
-        p1 = self.global_head(F.adaptive_avg_pool2d(global_feat, 1).flatten(1))
+        d1 = self.global_norm(F.adaptive_avg_pool2d(global_feat, 1).flatten(1))
+        p1 = self.global_fc(self.global_drop(d1))
+
         q = torch.cat([branch(scale_feat) for branch in self.dilated], dim=1)
         q = self.energy(self.scale_fuse(q))
-        p2 = self.avg_head(F.adaptive_avg_pool2d(q, 1).flatten(1))
-        p3 = self.max_head(F.adaptive_max_pool2d(q, 1).flatten(1))
+
+        d2 = self.avg_norm(F.adaptive_avg_pool2d(q, 1).flatten(1))
+        p2 = self.avg_fc(self.avg_drop(d2))
+
+        d3 = self.max_norm(F.adaptive_max_pool2d(q, 1).flatten(1))
+        p3 = self.max_fc(self.max_drop(d3))
+
         descriptor = F.adaptive_avg_pool2d(x, 1).flatten(1)
-        alpha = torch.softmax(self.reliability(descriptor), dim=1)
+        alpha = torch.softmax(self.adaptive_gate(descriptor), dim=1)
         stacked = torch.stack([p1, p2, p3], dim=1)
         logits = (stacked * alpha.unsqueeze(-1)).sum(dim=1)
-        return logits, [p1, p2, p3], alpha, descriptor
+        return logits, [p1, p2, p3], [d1, d2, d3], alpha, descriptor
 
 
 class SimpleEncoder(nn.Module):
-    """Fallback encoder for environments without timm."""
+    """Fallback four-stage residual-style encoder when timm is unavailable."""
 
     def __init__(self, widths: Sequence[int] = (64, 128, 256, 512)) -> None:
         super().__init__()
@@ -294,6 +297,7 @@ def build_encoder(name: str = "resnet50", pretrained: bool = True) -> Tuple[nn.M
 class CAVSOutput:
     logits: Tensor
     branch_logits: List[Tensor]
+    branch_descriptors: List[Tensor]
     alpha: Tensor
     descriptor: Tensor
 
@@ -308,27 +312,40 @@ class CAVSNet(nn.Module):
         pretrained: bool = True,
         fusion_ch: int = 128,
         dropout: float = 0.1,
+        mspm_kernels: Sequence[int] = (7, 7, 5, 3),
+        vsdm_dilations: Sequence[int] = (6, 12, 18),
     ) -> None:
         super().__init__()
         self.encoder, channels = build_encoder(backbone, pretrained)
         self.ccim = nn.ModuleList(
             CCIM(channels[i], channels[i + 1], fusion_ch) for i in range(3)
         )
-        self.mspm = nn.ModuleList(MSPM(fusion_ch) for _ in range(3))
+        self.mspm = nn.ModuleList(MSPM(fusion_ch, kernels=mspm_kernels) for _ in range(3))
         self.stage4 = ConvBNAct(channels[-1], fusion_ch, kernel_size=1)
         self.stage_proj = nn.ModuleList(ConvBNAct(fusion_ch, fusion_ch, kernel_size=1) for _ in range(4))
-        self.vsdm = VSDM(fusion_ch * 4, num_classes=num_classes, dropout=dropout)
+        self.vsdm = VSDM(
+            fusion_ch * 4,
+            num_classes=num_classes,
+            dilations=vsdm_dilations,
+            dropout=dropout,
+        )
         self._init_new_modules()
 
     def _init_new_modules(self) -> None:
-        for module in self.modules():
-            if isinstance(module, nn.Conv2d):
-                nn.init.kaiming_normal_(module.weight, mode="fan_out", nonlinearity="relu")
-                if module.bias is not None:
-                    nn.init.zeros_(module.bias)
-            elif isinstance(module, nn.Linear):
-                nn.init.trunc_normal_(module.weight, std=0.02)
-                if module.bias is not None:
+        """Initialise only newly introduced modules, preserving pretrained encoder weights."""
+        new_blocks = [self.ccim, self.mspm, self.stage4, self.stage_proj, self.vsdm]
+        for block in new_blocks:
+            for module in block.modules():
+                if isinstance(module, nn.Conv2d):
+                    nn.init.trunc_normal_(module.weight, std=0.02)
+                    if module.bias is not None:
+                        nn.init.zeros_(module.bias)
+                elif isinstance(module, nn.Linear):
+                    nn.init.trunc_normal_(module.weight, std=0.02)
+                    if module.bias is not None:
+                        nn.init.zeros_(module.bias)
+                elif isinstance(module, (nn.BatchNorm2d, nn.LayerNorm)):
+                    nn.init.ones_(module.weight)
                     nn.init.zeros_(module.bias)
 
     def forward(self, x: Tensor, return_dict: bool = False):
@@ -344,9 +361,9 @@ class CAVSNet(nn.Module):
             fmap = F.interpolate(fmap, size=target_size, mode="bilinear", align_corners=False)
             projected.append(proj(fmap))
         fused = torch.cat(projected, dim=1)
-        logits, branch_logits, alpha, descriptor = self.vsdm(fused)
+        logits, branch_logits, branch_descriptors, alpha, descriptor = self.vsdm(fused)
         if return_dict:
-            return CAVSOutput(logits, branch_logits, alpha, descriptor)
+            return CAVSOutput(logits, branch_logits, branch_descriptors, alpha, descriptor)
         return logits
 
 
@@ -356,6 +373,8 @@ def build_model(
     pretrained: bool = True,
     fusion_ch: int = 128,
     dropout: float = 0.1,
+    mspm_kernels: Sequence[int] = (7, 7, 5, 3),
+    vsdm_dilations: Sequence[int] = (6, 12, 18),
 ) -> CAVSNet:
     return CAVSNet(
         num_classes=num_classes,
@@ -363,6 +382,8 @@ def build_model(
         pretrained=pretrained,
         fusion_ch=fusion_ch,
         dropout=dropout,
+        mspm_kernels=mspm_kernels,
+        vsdm_dilations=vsdm_dilations,
     )
 
 
@@ -370,4 +391,9 @@ if __name__ == "__main__":
     model = build_model(num_classes=2, pretrained=False, fusion_ch=64)
     sample = torch.randn(2, 3, 224, 224)
     out = model(sample, return_dict=True)
-    print(out.logits.shape, [p.shape for p in out.branch_logits], out.alpha.shape)
+    print(
+        out.logits.shape,
+        [p.shape for p in out.branch_logits],
+        [d.shape for d in out.branch_descriptors],
+        out.alpha.shape,
+    )
